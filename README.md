@@ -27,7 +27,7 @@ Valid course slugs live in [`src/courses.ts`](src/courses.ts) and must match the
 
 ## Getting started
 
-Requires Node.js 20.12+.
+Requires Node.js 22.12+.
 
 ```bash
 npm install
