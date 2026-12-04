@@ -155,10 +155,20 @@ describe("mintCertificateOnChain", () => {
     );
   });
 
-  it("maps a contract error #3 during simulation to ContractAlreadyMintedError", async () => {
-    client.mint_certificate.mockRejectedValue(
-      new Error("HostError: Error(Contract, #3)\n\nEvent log (newest first): ...")
+  // With @stellar/stellar-sdk 17, building the transaction succeeds even when
+  // simulation hit a contract error; signAndSend() then throws a
+  // SimulationFailedError worded like this (observed against testnet).
+  function simulationFails(contractError: number) {
+    const err = new Error(
+      `Transaction simulation failed: "HostError: Error(Contract, #${contractError})\n\nEvent log (newest first): ..."`
     );
+    err.name = "SimulationFailedError";
+    client.mint_certificate.mockResolvedValue({ signAndSend: vi.fn().mockRejectedValue(err) });
+    return err;
+  }
+
+  it("maps a contract error #3 during simulation to ContractAlreadyMintedError", async () => {
+    simulationFails(3);
     const { mintCertificateOnChain, ContractAlreadyMintedError } = await load();
 
     const err = await mintCertificateOnChain(learner, "beginner").catch((e: unknown) => e);
@@ -168,8 +178,7 @@ describe("mintCertificateOnChain", () => {
   });
 
   it("does not mistake other contract errors (e.g. #30) for AlreadyMinted", async () => {
-    const original = new Error("HostError: Error(Contract, #30)");
-    client.mint_certificate.mockRejectedValue(original);
+    const original = simulationFails(30);
     const { mintCertificateOnChain, ContractAlreadyMintedError } = await load();
 
     const err = await mintCertificateOnChain(learner, "beginner").catch((e: unknown) => e);

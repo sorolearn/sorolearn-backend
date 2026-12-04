@@ -38,9 +38,12 @@ function getClient(): Client {
  * platform admin. Returns the submitted transaction hash.
  */
 // AlreadyMinted is Error variant #3 in the contract (see src/lib.rs in the sorolearn-contract repo).
-// A contract error during simulation surfaces as a thrown Error containing
-// "Error(Contract, #3)" rather than through AssembledTransaction's Result
-// wrapper — that wrapper only applies to errors returned after submission.
+// A contract error during simulation does not reach the Result checked below.
+// Building the transaction succeeds, and signAndSend() then throws a
+// SimulationFailedError, before signing, whose message contains
+// `HostError: Error(Contract, #3)`. (Checked against testnet with
+// @stellar/stellar-sdk 17.5.) The Result wrapper only carries errors returned
+// after submission.
 const ALREADY_MINTED_PATTERN = /Error\(Contract, #3\)|AlreadyMinted/;
 
 export async function mintCertificateOnChain(learner: string, course: string): Promise<string> {
