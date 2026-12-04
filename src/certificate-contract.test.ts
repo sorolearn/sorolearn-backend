@@ -68,24 +68,36 @@ afterEach(() => {
 });
 
 describe("client configuration", () => {
-  it("refuses to run without CERTIFICATE_ADMIN_SECRET", async () => {
+  it("refuses to mint without CERTIFICATE_ADMIN_SECRET", async () => {
     vi.stubEnv("CERTIFICATE_ADMIN_SECRET", "");
-    const { mintCertificateOnChain, hasCertificateOnChain } = await load();
+    const { mintCertificateOnChain } = await load();
 
     await expect(mintCertificateOnChain(learner, "beginner")).rejects.toThrow(
-      "CERTIFICATE_ADMIN_SECRET is not configured"
-    );
-    await expect(hasCertificateOnChain(learner, "beginner")).rejects.toThrow(
       "CERTIFICATE_ADMIN_SECRET is not configured"
     );
     expect(client.construct).not.toHaveBeenCalled();
   });
 
-  it("defaults to the testnet deployment and signs as the admin", async () => {
-    client.has_certificate.mockResolvedValue({ result: false });
+  it("checks status without CERTIFICATE_ADMIN_SECRET, using a client with no account or signer", async () => {
+    vi.stubEnv("CERTIFICATE_ADMIN_SECRET", "");
+    client.has_certificate.mockResolvedValue({ result: true });
     const { hasCertificateOnChain } = await load();
 
-    await hasCertificateOnChain(learner, "beginner");
+    await expect(hasCertificateOnChain(learner, "beginner")).resolves.toBe(true);
+
+    expect(client.construct).toHaveBeenCalledTimes(1);
+    expect(client.construct).toHaveBeenCalledWith({
+      contractId: "CDEFAULTTESTNETCONTRACT",
+      networkPassphrase: "Test SDF Network ; September 2015",
+      rpcUrl: "https://soroban-testnet.stellar.org",
+    });
+  });
+
+  it("mints against the testnet deployment by default, signing as the admin", async () => {
+    mintResolvesTo(sent({ txHash: "abc" }));
+    const { mintCertificateOnChain } = await load();
+
+    await mintCertificateOnChain(learner, "beginner");
 
     expect(client.construct).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -104,20 +116,23 @@ describe("client configuration", () => {
     vi.stubEnv("SOROBAN_RPC_URL", "https://rpc.example.com");
     vi.stubEnv("STELLAR_NETWORK_PASSPHRASE", "Public Global Stellar Network ; September 2015");
     client.has_certificate.mockResolvedValue({ result: false });
-    const { hasCertificateOnChain } = await load();
+    mintResolvesTo(sent({ txHash: "abc" }));
+    const { hasCertificateOnChain, mintCertificateOnChain } = await load();
 
     await hasCertificateOnChain(learner, "beginner");
+    await mintCertificateOnChain(learner, "beginner");
 
-    expect(client.construct).toHaveBeenCalledWith(
-      expect.objectContaining({
-        contractId: "CCUSTOMCONTRACT",
-        rpcUrl: "https://rpc.example.com",
-        networkPassphrase: "Public Global Stellar Network ; September 2015",
-      })
-    );
+    const expected = expect.objectContaining({
+      contractId: "CCUSTOMCONTRACT",
+      rpcUrl: "https://rpc.example.com",
+      networkPassphrase: "Public Global Stellar Network ; September 2015",
+    });
+    expect(client.construct).toHaveBeenCalledTimes(2);
+    expect(client.construct).toHaveBeenNthCalledWith(1, expected);
+    expect(client.construct).toHaveBeenNthCalledWith(2, expected);
   });
 
-  it("builds the client once and reuses it", async () => {
+  it("builds each client once and reuses it", async () => {
     client.has_certificate.mockResolvedValue({ result: true });
     mintResolvesTo(sent({ txHash: "abc" }));
     const { hasCertificateOnChain, mintCertificateOnChain } = await load();
@@ -125,8 +140,10 @@ describe("client configuration", () => {
     await hasCertificateOnChain(learner, "beginner");
     await hasCertificateOnChain(learner, "advanced");
     await mintCertificateOnChain(learner, "beginner");
+    await mintCertificateOnChain(learner, "advanced");
 
-    expect(client.construct).toHaveBeenCalledTimes(1);
+    // One read-only client and one admin client.
+    expect(client.construct).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -35,7 +35,7 @@ cp .env.example .env    # then set CERTIFICATE_ADMIN_SECRET
 npm run dev             # http://localhost:4000, restarts on changes
 ```
 
-`.env.example` documents every variable. Only `CERTIFICATE_ADMIN_SECRET` is required; the rest default to the testnet deployment. Set `ALLOWED_ORIGINS` to the frontend's URL(s), comma-separated, so browsers are allowed to call the API.
+`.env.example` documents every variable. Only `CERTIFICATE_ADMIN_SECRET` is required, and only for minting: status checks are read-only and work without it. The rest default to the testnet deployment. Set `ALLOWED_ORIGINS` to the frontend's URL(s), comma-separated, so browsers are allowed to call the API.
 
 ## Test and build
 

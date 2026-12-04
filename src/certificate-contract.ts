@@ -2,35 +2,52 @@ import { Keypair } from "@stellar/stellar-sdk";
 import { basicNodeSigner } from "@stellar/stellar-sdk/contract";
 import { Client, networks } from "./certificate-client.js";
 
-// Talks to the certificate contract using the platform's admin key. This is
-// the reason the backend exists: CERTIFICATE_ADMIN_SECRET must never reach
-// the frontend.
+// Talks to the certificate contract. Minting signs with the platform's admin
+// key, which is the reason the backend exists: CERTIFICATE_ADMIN_SECRET must
+// never reach the frontend. Reads need no key at all.
 
 export class ContractAlreadyMintedError extends Error {}
 
-let client: Client | null = null;
+let adminClient: Client | null = null;
+let readClient: Client | null = null;
 
 // Env is read lazily (on first use, not at import time) so that index.ts can
 // load .env before anything here looks at process.env.
-function getClient(): Client {
+function networkConfig() {
+  return {
+    contractId: process.env.CERTIFICATE_CONTRACT_ID ?? networks.testnet.contractId,
+    networkPassphrase:
+      process.env.STELLAR_NETWORK_PASSPHRASE ?? networks.testnet.networkPassphrase,
+    rpcUrl: process.env.SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org",
+  };
+}
+
+/** Signs as the admin. Only needed for writes (minting). */
+function getAdminClient(): Client {
   const adminSecret = process.env.CERTIFICATE_ADMIN_SECRET ?? "";
   if (!adminSecret) throw new Error("CERTIFICATE_ADMIN_SECRET is not configured");
 
-  if (!client) {
-    const networkPassphrase =
-      process.env.STELLAR_NETWORK_PASSPHRASE ?? networks.testnet.networkPassphrase;
+  if (!adminClient) {
+    const config = networkConfig();
     const admin = Keypair.fromSecret(adminSecret);
-    const signer = basicNodeSigner(admin, networkPassphrase);
-    client = new Client({
-      contractId: process.env.CERTIFICATE_CONTRACT_ID ?? networks.testnet.contractId,
-      networkPassphrase,
-      rpcUrl: process.env.SOROBAN_RPC_URL ?? "https://soroban-testnet.stellar.org",
+    const signer = basicNodeSigner(admin, config.networkPassphrase);
+    adminClient = new Client({
+      ...config,
       publicKey: admin.publicKey(),
       signTransaction: signer.signTransaction,
       signAuthEntry: signer.signAuthEntry,
     });
   }
-  return client;
+  return adminClient;
+}
+
+/**
+ * No account and no signer: read-only calls are answered by simulation, so
+ * status checks keep working on a deployment without the admin secret.
+ */
+function getReadClient(): Client {
+  if (!readClient) readClient = new Client(networkConfig());
+  return readClient;
 }
 
 /**
@@ -48,7 +65,7 @@ const ALREADY_MINTED_PATTERN = /Error\(Contract, #3\)|AlreadyMinted/;
 
 export async function mintCertificateOnChain(learner: string, course: string): Promise<string> {
   try {
-    const tx = await getClient().mint_certificate({ learner, course });
+    const tx = await getAdminClient().mint_certificate({ learner, course });
     const sent = await tx.signAndSend();
 
     if (sent.result.isErr()) {
@@ -69,6 +86,6 @@ export async function mintCertificateOnChain(learner: string, course: string): P
 }
 
 export async function hasCertificateOnChain(learner: string, course: string): Promise<boolean> {
-  const { result } = await getClient().has_certificate({ learner, course });
+  const { result } = await getReadClient().has_certificate({ learner, course });
   return result;
 }
