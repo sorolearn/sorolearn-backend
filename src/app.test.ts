@@ -18,13 +18,22 @@ import {
 } from "./certificate-contract.js";
 
 const FRONTEND = "http://localhost:3000";
-const app = createApp({ allowedOrigins: [FRONTEND] });
+const HOUR_MS = 60 * 60 * 1000;
+// Limits high enough that the route tests below never trip them; rate
+// limiting has its own tests at the end of this file.
+const app = createApp({
+  allowedOrigins: [FRONTEND],
+  mintRateLimits: {
+    perClient: { max: 1000, windowMs: HOUR_MS },
+    global: { max: 1000, windowMs: HOUR_MS },
+  },
+});
 const learner = Keypair.random().publicKey();
 
-function mint(body: unknown) {
-  return app.request("/api/certificate/mint", {
+function mint(body: unknown, target = app, headers: Record<string, string> = {}) {
+  return target.request("/api/certificate/mint", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
@@ -145,5 +154,95 @@ describe("CORS", () => {
       headers: { Origin: "https://evil.example", "Access-Control-Request-Method": "GET" },
     });
     expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+  });
+});
+
+describe("mint rate limiting", () => {
+  function limitedApp(perClient: number, global: number, trustProxyHops = 1) {
+    return createApp({
+      allowedOrigins: [FRONTEND],
+      trustProxyHops,
+      mintRateLimits: {
+        perClient: { max: perClient, windowMs: HOUR_MS },
+        global: { max: global, windowMs: HOUR_MS },
+      },
+    });
+  }
+  const from = (ip: string) => ({ "X-Forwarded-For": ip, Origin: FRONTEND });
+
+  beforeEach(() => {
+    vi.mocked(mintCertificateOnChain).mockResolvedValue("tx");
+  });
+
+  it("returns 429 with Retry-After once a client passes its limit", async () => {
+    const limited = limitedApp(2, 100);
+
+    expect((await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"))).status).toBe(200);
+    expect((await mint({ learner, course: "intermediate" }, limited, from("1.1.1.1"))).status).toBe(200);
+    const res = await mint({ learner, course: "advanced" }, limited, from("1.1.1.1"));
+
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual({ error: "Too many mint requests. Try again later." });
+    expect(Number(res.headers.get("Retry-After"))).toBeGreaterThan(0);
+    expect(mintCertificateOnChain).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps CORS headers on 429s so the frontend can read the error", async () => {
+    const limited = limitedApp(1, 100);
+    await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"));
+
+    const res = await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"));
+
+    expect(res.status).toBe(429);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe(FRONTEND);
+  });
+
+  it("limits each client separately", async () => {
+    const limited = limitedApp(1, 100);
+
+    expect((await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"))).status).toBe(200);
+    expect((await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"))).status).toBe(429);
+    expect((await mint({ learner, course: "beginner" }, limited, from("2.2.2.2"))).status).toBe(200);
+  });
+
+  it("counts invalid requests against the client, but not the global cap", async () => {
+    const limited = limitedApp(2, 1);
+
+    // Junk from one client uses up that client's allowance...
+    expect((await mint({ learner: "nope", course: "beginner" }, limited, from("6.6.6.6"))).status).toBe(400);
+    expect((await mint({ learner: "nope", course: "beginner" }, limited, from("6.6.6.6"))).status).toBe(400);
+    expect((await mint({ learner: "nope", course: "beginner" }, limited, from("6.6.6.6"))).status).toBe(429);
+    // ...but leaves the global cap for real mint attempts.
+    expect((await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"))).status).toBe(200);
+  });
+
+  it("caps mint attempts across all clients", async () => {
+    const limited = limitedApp(100, 2);
+
+    expect((await mint({ learner, course: "beginner" }, limited, from("1.1.1.1"))).status).toBe(200);
+    expect((await mint({ learner, course: "beginner" }, limited, from("2.2.2.2"))).status).toBe(200);
+    expect((await mint({ learner, course: "beginner" }, limited, from("3.3.3.3"))).status).toBe(429);
+    expect(mintCertificateOnChain).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores X-Forwarded-For unless proxies are trusted", async () => {
+    const direct = limitedApp(1, 100, 0);
+
+    expect((await mint({ learner, course: "beginner" }, direct, from("1.1.1.1"))).status).toBe(200);
+    // A different spoofed header doesn't make this a new client.
+    expect((await mint({ learner, course: "beginner" }, direct, from("2.2.2.2"))).status).toBe(429);
+  });
+
+  it("does not rate-limit status checks", async () => {
+    vi.mocked(hasCertificateOnChain).mockResolvedValue(false);
+    const limited = limitedApp(1, 1);
+
+    for (let i = 0; i < 5; i++) {
+      const res = await limited.request(
+        `/api/certificate/status?${new URLSearchParams({ learner, course: "beginner" })}`,
+        { headers: from("1.1.1.1") }
+      );
+      expect(res.status).toBe(200);
+    }
   });
 });
