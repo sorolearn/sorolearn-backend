@@ -22,6 +22,8 @@ Errors come back as `{ "error": "…" }`:
 - `429`: too many mint requests (see Rate limits); the `Retry-After` header says how many seconds to wait
 - `500`: the contract call failed (details are logged, not returned)
 
+A mint request answers within about 30 seconds: the transaction either confirms or expires in that time, so after a `500` nothing is still in flight and retrying is safe.
+
 Valid course slugs live in [`src/courses.ts`](src/courses.ts) and must match the frontend's course registry.
 
 > **Known gap:** `/api/certificate/mint` does not check that the learner actually completed the course, because progress is only stored in the learner's browser. Anyone can mint a certificate for any address, and the admin account pays the fee each time. The rate limits below cap how fast that can happen, but fixing it properly needs server-side progress or grading.

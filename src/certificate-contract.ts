@@ -52,7 +52,7 @@ function getReadClient(): Client {
 
 /**
  * Mints a completion certificate for `learner`/`course`, signed by the
- * platform admin. Returns the submitted transaction hash.
+ * platform admin. Returns the confirmed transaction hash.
  */
 // AlreadyMinted is Error variant #3 in the contract (see src/lib.rs in the sorolearn-contract repo).
 // A contract error during simulation does not reach the Result checked below.
@@ -63,9 +63,23 @@ function getReadClient(): Client {
 // after submission.
 const ALREADY_MINTED_PATTERN = /Error\(Contract, #3\)|AlreadyMinted/;
 
+/**
+ * How long a mint may take. The SDK uses this both as the transaction's
+ * validity window (from signing) and as how long it waits for confirmation
+ * (from sending). So when the wait runs out, the transaction can no longer be
+ * included, and reporting a failure that invites a retry is accurate. The SDK
+ * default, 5 minutes, outlasts the request timeouts of most hosting proxies,
+ * which would cut the client off while the mint might still land. 30 seconds
+ * is several ledgers.
+ */
+export const MINT_TIMEOUT_SECONDS = 30;
+
 export async function mintCertificateOnChain(learner: string, course: string): Promise<string> {
   try {
-    const tx = await getAdminClient().mint_certificate({ learner, course });
+    const tx = await getAdminClient().mint_certificate(
+      { learner, course },
+      { timeoutInSeconds: MINT_TIMEOUT_SECONDS }
+    );
     const sent = await tx.signAndSend();
 
     if (sent.result.isErr()) {
@@ -76,7 +90,12 @@ export async function mintCertificateOnChain(learner: string, course: string): P
       throw new Error(message);
     }
 
-    return sent.getTransactionResponse?.txHash ?? sent.sendTransactionResponse?.hash ?? "";
+    // signAndSend() throws unless the transaction was accepted and confirmed,
+    // so a hash should always be here. If it isn't, say so rather than tell
+    // the learner their mint succeeded with an empty transaction hash.
+    const hash = sent.getTransactionResponse?.txHash ?? sent.sendTransactionResponse?.hash;
+    if (!hash) throw new Error("Mint confirmed without a transaction hash");
+    return hash;
   } catch (err) {
     if (err instanceof Error && ALREADY_MINTED_PATTERN.test(err.message)) {
       throw new ContractAlreadyMintedError(`Certificate already minted for ${learner}/${course}`);

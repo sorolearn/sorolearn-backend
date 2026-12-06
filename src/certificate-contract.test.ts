@@ -153,7 +153,22 @@ describe("mintCertificateOnChain", () => {
     const { mintCertificateOnChain } = await load();
 
     await expect(mintCertificateOnChain(learner, "beginner")).resolves.toBe("confirmed-hash");
-    expect(client.mint_certificate).toHaveBeenCalledWith({ learner, course: "beginner" });
+    expect(client.mint_certificate).toHaveBeenCalledWith(
+      { learner, course: "beginner" },
+      expect.anything()
+    );
+  });
+
+  it("gives the transaction 30 seconds rather than the SDK's 5 minutes", async () => {
+    mintResolvesTo(sent({ txHash: "abc" }));
+    const { mintCertificateOnChain, MINT_TIMEOUT_SECONDS } = await load();
+
+    await mintCertificateOnChain(learner, "beginner");
+
+    expect(MINT_TIMEOUT_SECONDS).toBe(30);
+    expect(client.mint_certificate).toHaveBeenCalledWith(expect.anything(), {
+      timeoutInSeconds: 30,
+    });
   });
 
   it("falls back to the submitted hash when there is no confirmed response", async () => {
@@ -161,6 +176,15 @@ describe("mintCertificateOnChain", () => {
     const { mintCertificateOnChain } = await load();
 
     await expect(mintCertificateOnChain(learner, "beginner")).resolves.toBe("submitted-hash");
+  });
+
+  it("fails rather than report success with an empty hash", async () => {
+    mintResolvesTo(sent({}));
+    const { mintCertificateOnChain } = await load();
+
+    await expect(mintCertificateOnChain(learner, "beginner")).rejects.toThrow(
+      "Mint confirmed without a transaction hash"
+    );
   });
 
   it("maps an AlreadyMinted result after submission to ContractAlreadyMintedError", async () => {
