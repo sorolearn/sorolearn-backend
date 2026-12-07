@@ -47,6 +47,20 @@ describe("createFixedWindowLimiter", () => {
   });
 });
 
+describe("createFixedWindowLimiter sweeps", () => {
+  it("never resets a client whose window is still open", () => {
+    const limiter = createFixedWindowLimiter({ max: 1, windowMs: 60_000 });
+    limiter.hit("old", 0);
+    limiter.hit("blocked", 30_000);
+
+    // This hit triggers a sweep: "old" has expired, "blocked" has not.
+    limiter.hit("other", 60_000);
+
+    expect(limiter.size).toBe(2);
+    expect(limiter.hit("blocked", 60_001)).toEqual({ allowed: false, retryAfterSeconds: 30 });
+  });
+});
+
 describe("clientIp", () => {
   async function ipFor(hops: number, forwardedFor?: string) {
     const app = new Hono().get("/", (c) => c.text(clientIp(c, hops)));
