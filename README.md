@@ -78,3 +78,7 @@ stellar contract bindings typescript \
 ```
 
 Then copy the generated client into `src/certificate-client.ts`, keeping the header comment.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Released under the [MIT License](LICENSE).
