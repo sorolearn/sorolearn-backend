@@ -68,9 +68,12 @@ export function createApp({
     const perClient = perClientMints.hit(clientIp(c, trustProxyHops));
     if (!perClient.allowed) return tooManyRequests(c, perClient.retryAfterSeconds);
 
-    const body = await c.req.json().catch(() => null);
-    const learner = body?.learner;
-    const course = body?.course;
+    // Untrusted input: anything JSON can be (or not JSON at all).
+    const body: unknown = await c.req.json().catch(() => null);
+    const { learner, course } = (typeof body === "object" && body !== null ? body : {}) as {
+      learner?: unknown;
+      course?: unknown;
+    };
 
     if (!isValidLearner(learner)) {
       return c.json({ error: "Invalid learner address" }, 400);

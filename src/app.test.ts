@@ -86,6 +86,14 @@ describe("POST /api/certificate/mint", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each(["null", "[]", "42", '"beginner"', "true"])("rejects the JSON body %s with 400, not a crash", async (raw) => {
+    const res = await mint(raw);
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Invalid learner address" });
+    expect(mintCertificateOnChain).not.toHaveBeenCalled();
+  });
+
   it("returns 409 when the certificate was already minted", async () => {
     vi.mocked(mintCertificateOnChain).mockRejectedValue(
       new ContractAlreadyMintedError("Certificate already minted")
